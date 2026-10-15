@@ -14,6 +14,7 @@ packages/
   types/          shared TypeScript types (API contracts)
   validation/     zod + shared validation helpers
   ui/             React components + Tailwind design tokens
+  trading/        trading domain, market data adapters, chart engine
   utils/          small framework-free helpers
 prisma/           Prisma schema (PostgreSQL) and future migrations
 infrastructure/   Docker Compose for local PostgreSQL + Redis

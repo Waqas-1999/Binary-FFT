@@ -124,7 +124,7 @@ Dialogs and sheets animate with CSS `@starting-style` (no animation library). Un
 
 `@repo/ui` exports: Button (variants `primary` · `secondary` · `tertiary` · `ghost` · `danger`, sizes
 `md`/`lg`, `loading`, `icon`), `buttonStyles()` for links, IconButton, Input, PasswordInput,
-NumberInput, Select, SearchInput, Switch, Tabs, Card, Badge, Dialog, BottomSheet, Dropdown, Tooltip,
+NumberInput, Select, SearchInput, Switch, Tabs, SegmentedControl, Card, Badge, Dialog, BottomSheet, Dropdown, Tooltip,
 ToastProvider/`useToast`, Separator, Divider, Avatar, Skeleton, Spinner, Progress, EmptyState,
 ErrorState, PageHeader, Container, Stack, Row, ConnectionStatus, OfflineBanner/`useOnlineStatus`,
 ThemeSelector, ThemeSync.
@@ -173,7 +173,7 @@ Designed mobile-first from 320px, verified at 320, 375, 390, 430, 768, 1024 and 
 
 Customer app: Trade · Activity · Wallet · Profile (`apps/web/components/app-nav.tsx`, routes in
 `apps/web/lib/routes.ts`). The public site has its own header (Blog, FAQ, Open app) and footer. The
-trading screen will get its own compact header later.
+trading terminal layout is described in [the trading terminal spec](04-trading-terminal.md).
 
 ## Performance rules
 

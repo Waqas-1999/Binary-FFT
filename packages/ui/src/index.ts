@@ -13,6 +13,7 @@ export { PageHeader } from "./page-header.tsx";
 export { PasswordInput } from "./password-input.tsx";
 export { Progress } from "./progress.tsx";
 export { SearchInput, type SearchInputProps } from "./search-input.tsx";
+export { SegmentedControl, type SegmentedOption } from "./segmented-control.tsx";
 export { Divider, Separator } from "./separator.tsx";
 export { Skeleton } from "./skeleton.tsx";
 export { Spinner } from "./spinner.tsx";

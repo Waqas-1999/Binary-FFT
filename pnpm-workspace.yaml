@@ -49,3 +49,4 @@ catalog:
   nodemailer: ^10.0.13
   '@types/nodemailer': ^8.0.2
   qrcode-generator: ^2.0.4
+  lightweight-charts: ^5.2.1

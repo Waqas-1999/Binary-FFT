@@ -1,0 +1,2 @@
+2026-10-15 pending-review surface=trade-terminal axis=density choice="simple mode hides the chart toolbar entirely; only fullscreen + reset float over the chart" reason="beginner sees Asset/Chart/How long/How much/UP/DOWN only"
+2026-10-15 pending-review surface=trade-terminal axis=hierarchy choice="DOWN left, UP right, equal weight, disabled with 'Trading opens soon' note" reason="spec example order; no fake execution"
