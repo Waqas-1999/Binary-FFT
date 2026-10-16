@@ -7,7 +7,7 @@ import {
   type MarketDataEvent,
 } from "@repo/trading";
 import type { TradingChart } from "@repo/trading/chart";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { createRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -18,6 +18,9 @@ const engine = vi.hoisted(() => ({
   created: 0,
   chart: undefined as unknown as Record<keyof TradingChart, ReturnType<typeof vi.fn>>,
   crosshair: undefined as ((candle: unknown) => void) | undefined,
+  callbacks: undefined as
+    | { onCreate?: (drawing: unknown) => void; onChange?: (id: string, anchors: unknown) => void; onSelect?: (id: string | null) => void }
+    | undefined,
 }));
 
 vi.mock("@repo/trading/chart", () => ({
@@ -35,6 +38,14 @@ vi.mock("@repo/trading/chart", () => ({
       pan: vi.fn(),
       zoom: vi.fn(),
       destroy: vi.fn(),
+      setIndicators: vi.fn(),
+      setDrawings: vi.fn(),
+      setOverlaysVisible: vi.fn(),
+      setDrawingTool: vi.fn(),
+      setDrawingCallbacks: vi.fn((callbacks: unknown) => {
+        engine.callbacks = callbacks as typeof engine.callbacks;
+      }),
+      setExpiry: vi.fn(),
       onCrosshairMove: vi.fn((listener: (candle: unknown) => void) => {
         engine.crosshair = listener;
         return () => {};
@@ -100,7 +111,8 @@ describe("PriceChart", () => {
 
     act(() => feed?.({ type: "candle", candle: candle(102.25) }));
     expect(engine.chart.update).toHaveBeenCalledWith(expect.objectContaining({ close: 102.25 }));
-    expect(screen.getByTestId("chart-legend").textContent).toContain("102.25");
+    // The legend subscribes in a passive effect; it catches up on any value it missed.
+    await waitFor(() => expect(screen.getByTestId("chart-legend").textContent).toContain("102.25"));
   });
 
   it("shows OHLC under the crosshair, and only the price for line charts", async () => {
@@ -108,6 +120,7 @@ describe("PriceChart", () => {
     await screen.findByTestId("chart-legend");
 
     act(() => engine.crosshair?.({ ...candle(99, "historical"), high: 103, low: 98 }));
+    await waitFor(() => expect(screen.getByTestId("chart-legend").textContent).toMatch(/C\s*99\.00/));
     const legend = screen.getByTestId("chart-legend").textContent;
     expect(legend).toMatch(/O\s*100\.00/);
     expect(legend).toMatch(/H\s*103\.00/);

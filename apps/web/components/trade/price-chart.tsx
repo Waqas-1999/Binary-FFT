@@ -3,15 +3,19 @@
 import { createTradingChart, readChartTheme, type TradingChart } from "@repo/trading/chart";
 import {
   MarketDataError,
+  previewExpiry,
   type Asset,
   type Candle,
   type ChartType,
+  type DrawingTool,
   type Timeframe,
 } from "@repo/trading";
 import { Button, EmptyState, ErrorState, Skeleton } from "@repo/ui";
 import { CandlestickChart, RotateCcw } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type RefObject } from "react";
+import { clockNow, subscribeClock } from "./clock";
 import { useMarketData } from "./market-data";
+import type { ChartLayout } from "./use-chart-layout";
 
 /** Actions the toolbar can run on the chart without re-rendering it. */
 export interface ChartControls {
@@ -58,11 +62,25 @@ export default function PriceChart({
   timeframe,
   chartType,
   controlsRef,
+  layout,
+  overlaysVisible = true,
+  drawingTool = null,
+  onDrawingToolDone,
+  expirySeconds = null,
 }: {
   asset: Asset;
   timeframe: Timeframe;
   chartType: ChartType;
   controlsRef?: RefObject<ChartControls | null>;
+  /** Indicators and drawings for this asset and interval. */
+  layout?: ChartLayout;
+  /** False in Simple mode: indicators and drawings stay saved but aren't drawn. */
+  overlaysVisible?: boolean;
+  drawingTool?: DrawingTool | null;
+  /** Called when a drawing has been placed or drawing mode should end (Escape). */
+  onDrawingToolDone?: () => void;
+  /** Selected trade duration; shows the expiry preview marker. Unrelated to the chart interval. */
+  expirySeconds?: number | null;
 }) {
   const { adapter } = useMarketData();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -74,7 +92,12 @@ export default function PriceChart({
   const [result, setResult] = useState<{ key: string; state: LoadState }>();
   const state: LoadState = result?.key === requestKey ? result.state : { status: "loading" };
   // Created with the first values; later changes are applied by the effects below.
-  const initial = useRef({ chartType, precision: asset.pricePrecision });
+  const initial = useRef({ chartType, precision: asset.pricePrecision, volumeLabel: adapter.source.kind === "demo" ? "Volume (demo)" : "Volume" });
+  // Latest callbacks for chart events, without re-subscribing on every render.
+  const events = useRef({ layout, onDrawingToolDone });
+  useEffect(() => {
+    events.current = { layout, onDrawingToolDone };
+  });
 
   // One chart instance for the component's lifetime.
   useEffect(() => {
@@ -84,8 +107,17 @@ export default function PriceChart({
       type: initial.current.chartType,
       precision: initial.current.precision,
       theme: readChartTheme(document.documentElement),
+      volumeLabel: initial.current.volumeLabel,
     });
     chartRef.current = chart;
+    chart.setDrawingCallbacks({
+      onCreate: (drawing) => {
+        events.current.layout?.addDrawing(drawing);
+        events.current.onDrawingToolDone?.();
+      },
+      onChange: (id, anchors) => events.current.layout?.changeDrawing(id, anchors),
+      onSelect: (id) => events.current.layout?.selectDrawing(id),
+    });
     const stopCrosshair = chart.onCrosshairMove((candle) => legend.setHovered(candle));
 
     const themeObserver = new MutationObserver(() => chart.setTheme(readChartTheme(document.documentElement)));
@@ -108,6 +140,32 @@ export default function PriceChart({
   useEffect(() => {
     chartRef.current?.setPrecision(asset.pricePrecision);
   }, [asset.pricePrecision]);
+
+  const indicators = layout?.indicators;
+  const drawings = layout?.drawings;
+  const selectedId = layout?.selectedId ?? null;
+  useEffect(() => {
+    chartRef.current?.setIndicators(indicators ?? []);
+  }, [indicators]);
+  useEffect(() => {
+    chartRef.current?.setDrawings(drawings ?? [], selectedId);
+  }, [drawings, selectedId]);
+  useEffect(() => {
+    chartRef.current?.setOverlaysVisible(overlaysVisible);
+  }, [overlaysVisible]);
+  useEffect(() => {
+    chartRef.current?.setDrawingTool(drawingTool);
+  }, [drawingTool]);
+
+  // Expiry preview follows the shared clock; only the marker moves, React doesn't re-render.
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    if (!expirySeconds) return chart.setExpiry(null);
+    const place = (now: number) => chart.setExpiry(previewExpiry(now, expirySeconds));
+    place(clockNow());
+    return subscribeClock(place);
+  }, [expirySeconds]);
 
   // History, then the live feed, for the current asset and timeframe.
   useEffect(() => {
@@ -154,7 +212,17 @@ export default function PriceChart({
       "-": () => chart.zoom(0.8),
       "0": () => chart.resetView(),
     };
-    const action = actions[event.key];
+    const current = events.current.layout;
+    const modifier = event.ctrlKey || event.metaKey;
+    if (modifier && event.key.toLowerCase() === "z") actions.z = event.shiftKey ? () => current?.redo() : () => current?.undo();
+    if (modifier && event.key.toLowerCase() === "y") actions.y = () => current?.redo();
+    if (event.key === "Escape" && (drawingTool || current?.selectedId)) {
+      actions.Escape = () => (drawingTool ? events.current.onDrawingToolDone?.() : current?.selectDrawing(null));
+    }
+    if ((event.key === "Delete" || event.key === "Backspace") && current?.selectedId) {
+      actions[event.key] = () => current.deleteSelected();
+    }
+    const action = actions[modifier ? event.key.toLowerCase() : event.key];
     if (!action) return;
     event.preventDefault();
     action();
@@ -170,10 +238,13 @@ export default function PriceChart({
         aria-label={`${asset.symbol} price chart, ${timeframe.description} intervals`}
         aria-describedby="chart-keyboard-help"
         onKeyDown={onKeyDown}
+        // The chart cancels the default pointer-down, which would otherwise focus it for the arrow keys.
+        onPointerDown={() => containerRef.current?.focus({ preventScroll: true })}
         className="focus-ring h-full w-full touch-pan-y rounded-sm"
       />
       <p id="chart-keyboard-help" className="sr-only">
-        Use left and right arrows to move through time, plus and minus to zoom, and 0 to reset the view.
+        Use left and right arrows to move through time, plus and minus to zoom, and 0 to reset the view. With a
+        drawing selected, Delete removes it and Escape deselects it. Control Z undoes and Control Shift Z redoes.
       </p>
       {state.status === "ready" && <Legend store={legend} asset={asset} chartType={chartType} />}
 

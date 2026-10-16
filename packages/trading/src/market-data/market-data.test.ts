@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { developmentAssets } from "../assets.ts";
+import { bucketStart, findTimeframe, timeframes } from "../timeframes.ts";
 import type { Candle } from "../types.ts";
 import { MarketDataError, type MarketDataEvent } from "./adapter.ts";
 import { normalizeCandle, roundPrice } from "./candles.ts";
@@ -14,7 +15,7 @@ describe("normalizeCandle", () => {
       2,
       "historical",
     );
-    expect(candle).toEqual({ timestamp: 0, open: 10.13, high: 10.2, low: 10.1, close: 10.2, volume: 0, status: "historical" });
+    expect(candle).toEqual({ timestamp: 0, open: 10.13, high: 10.2, low: 10.1, close: 10.2, volume: null, status: "historical" });
   });
 
   it("rejects prices and timestamps that cannot be repaired", () => {
@@ -108,6 +109,117 @@ describe("DemoMarketDataAdapter", () => {
     expect(vi.getTimerCount()).toBe(1);
     b();
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  describe("candle consistency", () => {
+    const valid = (candle: Candle) => {
+      expect(candle.high).toBeGreaterThanOrEqual(Math.max(candle.open, candle.close));
+      expect(candle.low).toBeLessThanOrEqual(Math.min(candle.open, candle.close));
+      expect(candle.high).toBeGreaterThanOrEqual(candle.low);
+      expect(candle.volume).not.toBeNull();
+      expect(candle.volume!).toBeGreaterThanOrEqual(0);
+      expect(Number.isInteger(candle.volume)).toBe(true);
+    };
+
+    it.each(timeframes.map((timeframe) => [timeframe.id, timeframe.durationMs] as const))(
+      "%s candles are valid and aligned to interval boundaries",
+      async (timeframeId, durationMs) => {
+        for (const assetId of ["btc-usdt", "sol-usdt"]) {
+          const candles = await adapter().getHistory({ assetId, timeframeId, limit: 120 });
+          candles.forEach((candle, index) => {
+            valid(candle);
+            expect(bucketStart(candle.timestamp, findTimeframe(timeframeId)!)).toBe(candle.timestamp);
+            if (index > 0) expect(candle.timestamp - candles[index - 1]!.timestamp).toBe(durationMs);
+          });
+        }
+      },
+    );
+
+    it.each([
+      ["1m", "5m", 5],
+      ["5m", "15m", 3],
+      ["15m", "30m", 2],
+      ["30m", "1h", 2],
+      ["1h", "4h", 4],
+      ["4h", "1d", 6],
+      ["1d", "1w", 7],
+    ] as const)("%s candles aggregate exactly into %s candles", async (small, large, ratio) => {
+      // Two complete large candles, compared with their small constituents.
+      const big = (await adapter().getHistory({ assetId: "eth-usdt", timeframeId: large, limit: 3 })).slice(0, 2);
+      now = big[1]!.timestamp + findTimeframe(large)!.durationMs;
+      const parts = await adapter().getHistory({ assetId: "eth-usdt", timeframeId: small, limit: 2 * ratio + 1 });
+      big.forEach((candle, index) => {
+        const children = parts.slice(index * ratio, (index + 1) * ratio);
+        expect(children[0]!.timestamp).toBe(candle.timestamp);
+        expect(children[0]!.open).toBe(candle.open);
+        expect(children.at(-1)!.close).toBe(candle.close);
+        expect(Math.max(...children.map((child) => child.high))).toBe(candle.high);
+        expect(Math.min(...children.map((child) => child.low))).toBe(candle.low);
+        expect(children.reduce((sum, child) => sum + child.volume!, 0)).toBe(candle.volume);
+      });
+    });
+
+    it.each(["1m", "1h", "1w"] as const)(
+      "a %s candle only widens while forming and closes exactly as later history shows it",
+      async (timeframeId) => {
+        const timeframe = findTimeframe(timeframeId)!;
+        const end = bucketStart(start, timeframe) + timeframe.durationMs;
+        const observations: Candle[] = [];
+        // Look at the forming candle at many moments, including off-second times.
+        for (let index = 1; index <= 40; index++) {
+          now = end - timeframe.durationMs + Math.floor((timeframe.durationMs * index) / 41) + 437;
+          observations.push((await adapter().getHistory({ assetId: "btc-usdt", timeframeId, limit: 1 }))[0]!);
+        }
+        now = end + timeframe.durationMs * 3;
+        const history = await adapter().getHistory({ assetId: "btc-usdt", timeframeId, limit: 5 });
+        const closed = history.find((candle) => candle.timestamp === end - timeframe.durationMs)!;
+
+        observations.forEach((seen, index) => {
+          expect(seen.status).toBe("forming");
+          expect(seen.open).toBe(closed.open);
+          expect(closed.high).toBeGreaterThanOrEqual(seen.high);
+          expect(closed.low).toBeLessThanOrEqual(seen.low);
+          if (index > 0) {
+            expect(seen.high).toBeGreaterThanOrEqual(observations[index - 1]!.high);
+            expect(seen.low).toBeLessThanOrEqual(observations[index - 1]!.low);
+            expect(seen.volume!).toBeGreaterThanOrEqual(observations[index - 1]!.volume!);
+          }
+        });
+      },
+    );
+
+    it("emits closed candles identical to history, and never changes earlier candles", async () => {
+      const source = adapter();
+      const before = await source.getHistory({ assetId: "sol-usdt", timeframeId: "1m", limit: 10 });
+      const events: MarketDataEvent[] = [];
+      const unsubscribe = source.subscribe({ assetId: "sol-usdt", timeframeId: "1m" }, (event) => events.push(event));
+      for (let index = 0; index < 90; index++) {
+        now += 1_000;
+        vi.advanceTimersByTime(1_000);
+      }
+      unsubscribe();
+
+      const closed = events.filter((event) => event.candle.status === "closed").map((event) => event.candle);
+      expect(closed.length).toBeGreaterThan(0);
+      const after = await source.getHistory({ assetId: "sol-usdt", timeframeId: "1m", limit: 12 });
+      for (const candle of closed) {
+        expect(after.find((item) => item.timestamp === candle.timestamp)).toEqual({ ...candle, status: "historical" });
+      }
+      // Candles that were already history are untouched by the live feed.
+      before.slice(0, -1).forEach((candle) => {
+        expect(after.find((item) => item.timestamp === candle.timestamp)).toEqual(candle);
+      });
+    });
+
+    it("moves the price once a second, the same on every interval", async () => {
+      const closes = await Promise.all(
+        timeframes.map(async ({ id }) => (await adapter().getHistory({ assetId: "btc-usdt", timeframeId: id, limit: 1 }))[0]!.close),
+      );
+      expect(new Set(closes).size).toBe(1);
+      const first = closes[0];
+      now += 400; // same second
+      expect((await adapter().getHistory({ assetId: "btc-usdt", timeframeId: "1m", limit: 1 }))[0]!.close).toBe(first);
+    });
   });
 
   it("reports unknown assets, unsupported timeframes and missing demo data", async () => {

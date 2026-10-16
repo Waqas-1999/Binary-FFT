@@ -19,7 +19,8 @@ export function useFullscreen(ref: RefObject<HTMLElement | null>) {
   useEffect(() => {
     if (!overlay) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOverlay(false);
+      // The chart uses Escape first to cancel a drawing or a selection.
+      if (event.key === "Escape" && !event.defaultPrevented) setOverlay(false);
     };
     document.addEventListener("keydown", onKeyDown);
     document.documentElement.style.overflow = "hidden";

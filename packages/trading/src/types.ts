@@ -74,7 +74,8 @@ export interface Candle {
   high: number;
   low: number;
   close: number;
-  volume: number;
+  /** Traded volume; `null` when the source doesn't provide it (never shown as zero). */
+  volume: number | null;
   status: CandleStatus;
 }
 

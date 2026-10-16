@@ -1,6 +1,14 @@
 "use client";
 
-import { findAsset, findTimeframe, defaultTimeframeId, type MarketDataAdapter, type Asset } from "@repo/trading";
+import {
+  defaultTimeframeId,
+  defaultTradeDurationId,
+  findAsset,
+  findTimeframe,
+  tradeDurations,
+  type Asset,
+  type MarketDataAdapter,
+} from "@repo/trading";
 import { Button, ErrorState } from "@repo/ui";
 import { useState } from "react";
 import { AssetSelector } from "./asset-selector";
@@ -27,6 +35,9 @@ function Terminal() {
   const defaultAsset = assets.find((asset) => asset.status === "open") ?? assets[0];
   const [view, setView] = useTerminalState(defaultAsset?.id ?? "");
   const [selectorOpen, setSelectorOpen] = useState(false);
+  // Trade duration ("How long?"). Independent of the chart interval: neither ever changes the other.
+  const [durationId, setDurationId] = useState(defaultTradeDurationId);
+  const durationSeconds = tradeDurations.find((duration) => duration.id === durationId)?.seconds ?? null;
   const asset = findAsset(assets, view.assetId);
 
   if (!asset || !defaultAsset) {
@@ -65,11 +76,17 @@ function Terminal() {
           mode={view.mode}
           onTimeframeChange={(timeframeId) => setView({ timeframeId })}
           onChartTypeChange={(chartType) => setView({ chartType })}
+          expirySeconds={durationSeconds}
         />
       </div>
 
       <div className="lg:overflow-y-auto">
-        <TradePanel asset={asset} demoPrices={adapter.source.kind === "demo"} />
+        <TradePanel
+          asset={asset}
+          demoPrices={adapter.source.kind === "demo"}
+          durationId={durationId}
+          onDurationChange={setDurationId}
+        />
       </div>
 
       <AssetSelector

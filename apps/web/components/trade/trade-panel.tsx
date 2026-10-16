@@ -2,7 +2,6 @@
 
 import {
   calculatePayout,
-  defaultTradeDurationId,
   developmentPayoutQuote,
   formatPercentBps,
   parseAmountToMinor,
@@ -15,6 +14,7 @@ import { NumberInput, SegmentedControl } from "@repo/ui";
 import { cx } from "@repo/utils";
 import { ArrowDown, ArrowUp, DollarSign, Info } from "lucide-react";
 import { useId, useState } from "react";
+import { ExpiryCountdown } from "./expiry-countdown";
 
 // Placeholder until accounts have a currency.
 const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
@@ -30,15 +30,19 @@ const directionClasses =
 export function TradePanel({
   asset,
   demoPrices,
+  durationId,
+  onDurationChange,
   getQuote = developmentPayoutQuote,
 }: {
   asset: Asset;
   demoPrices: boolean;
   /** Payout source. The development value today; the payout engine's server quote later. */
+  /** "How long?" is owned by the terminal so the chart's expiry preview can follow it. */
+  durationId: string;
+  onDurationChange: (id: string) => void;
   getQuote?: (assetId: string, durationId: string) => PayoutQuote;
 }) {
   const noticeId = useId();
-  const [durationId, setDurationId] = useState(defaultTradeDurationId);
   const [amount, setAmount] = useState(String(stakeLimits.defaultMinor / 100));
 
   const stakeMinor = parseAmountToMinor(amount);
@@ -65,8 +69,9 @@ export function TradePanel({
           .filter((duration) => duration.enabled)
           .map((duration) => ({ value: duration.id, label: duration.label, ariaLabel: duration.description }))}
         value={durationId}
-        onValueChange={setDurationId}
+        onValueChange={onDurationChange}
       />
+      <ExpiryCountdown seconds={tradeDurations.find((duration) => duration.id === durationId)?.seconds ?? null} />
 
       <NumberInput
         label="How much?"
@@ -76,6 +81,8 @@ export function TradePanel({
         max={stakeLimits.maxMinor / 100}
         step={stakeLimits.stepMinor / 100}
         stepper
+        // Whole-dollar steps, but cents are allowed, so the keyboard needs a decimal point.
+        inputMode="decimal"
         leading={<DollarSign />}
         error={amountError}
       />

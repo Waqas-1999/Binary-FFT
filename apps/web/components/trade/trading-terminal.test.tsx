@@ -63,6 +63,8 @@ describe("TradingTerminal", () => {
     expect(screen.getByText(/\$10\.00 back plus \$8\.30 profit/)).toBeTruthy();
 
     const amount = screen.getByLabelText("How much?");
+    // Cents are allowed, so phones must show a keyboard with a decimal point.
+    expect(amount.getAttribute("inputmode")).toBe("decimal");
     await user.clear(amount);
     await user.type(amount, "25.5");
     expect(screen.getByTestId("possible-return").textContent).toBe("$46.66");

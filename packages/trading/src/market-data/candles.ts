@@ -28,7 +28,8 @@ export function normalizeCandle(raw: RawCandle, precision: number, status: Candl
   const close = roundPrice(raw.close, precision);
   const high = roundPrice(raw.high, precision);
   const low = roundPrice(raw.low, precision);
-  const volume = raw.volume !== undefined && Number.isFinite(raw.volume) && raw.volume > 0 ? raw.volume : 0;
+  // Missing or invalid volume is unknown, not zero.
+  const volume = raw.volume !== undefined && Number.isFinite(raw.volume) && raw.volume >= 0 ? raw.volume : null;
   return {
     timestamp: raw.timestamp,
     open,

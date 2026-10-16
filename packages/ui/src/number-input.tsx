@@ -18,8 +18,8 @@ export interface NumberInputProps
   stepper?: boolean;
 }
 
-function decimals(step: number): number {
-  return step.toString().split(".")[1]?.length ?? 0;
+function decimals(value: number | string): number {
+  return value.toString().split(".")[1]?.length ?? 0;
 }
 
 /**
@@ -53,7 +53,8 @@ export function NumberInput({
     let next = (Number.isNaN(parsed) ? (min ?? 0) : parsed) + direction * step;
     if (min !== undefined) next = Math.max(min, next);
     if (max !== undefined) next = Math.min(max, next);
-    update(next.toFixed(decimals(step)));
+    // Keep the typed precision, so 25.50 + 1 is 26.50 rather than a rounded 27.
+    update(next.toFixed(Math.max(decimals(step), Number.isNaN(parsed) ? 0 : decimals(current))));
   };
 
   const parsed = Number.parseFloat(current);

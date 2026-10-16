@@ -3,13 +3,15 @@
 import {
   chartTypes,
   enabledTimeframes,
+  findIndicator,
   findTimeframe,
   type Asset,
   type ChartType,
+  type DrawingTool,
   type TerminalMode,
   type TimeframeId,
 } from "@repo/trading";
-import { Badge, BottomSheet, Button, ErrorState, IconButton, SegmentedControl, Skeleton } from "@repo/ui";
+import { BottomSheet, Button, ErrorState, IconButton, SegmentedControl, Skeleton } from "@repo/ui";
 import { cx } from "@repo/utils";
 import {
   ChartCandlestick,
@@ -25,8 +27,11 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import dynamic from "next/dynamic";
-import { useRef, useState } from "react";
+import { useRef, useState, type CSSProperties } from "react";
+import { DrawingBar, DrawingToolsSheet } from "./drawing-controls";
+import { IndicatorsSheet } from "./indicators-sheet";
 import type { ChartControls } from "./price-chart";
+import { useChartLayout } from "./use-chart-layout";
 import { useFullscreen } from "./use-fullscreen";
 
 // The chart library is loaded only in the browser, after the page shell; it never blocks first paint.
@@ -38,8 +43,9 @@ const PriceChart = dynamic(() => import("./price-chart"), {
 const chartTypeIcons: Record<ChartType, LucideIcon> = { candles: ChartCandlestick, line: ChartLine, bars: ChartColumn };
 
 /**
- * Market view: chart plus its controls. Simple mode shows the chart with only reset and full screen;
- * Advanced adds interval, chart type, and entry points for later analysis tools.
+ * Market view: chart plus its controls. Simple mode shows the price chart with only reset and full
+ * screen (saved indicators and drawings stay hidden); Advanced adds interval, chart type, indicators and
+ * drawing tools. The expiry preview marker shows in both.
  */
 export function ChartPanel({
   asset,
@@ -48,6 +54,7 @@ export function ChartPanel({
   mode,
   onTimeframeChange,
   onChartTypeChange,
+  expirySeconds,
 }: {
   asset: Asset;
   timeframeId: string;
@@ -55,13 +62,51 @@ export function ChartPanel({
   mode: TerminalMode;
   onTimeframeChange: (id: TimeframeId) => void;
   onChartTypeChange: (type: ChartType) => void;
+  /** Selected trade duration, for the expiry preview marker. */
+  expirySeconds: number | null;
 }) {
   const panelRef = useRef<HTMLElement>(null);
   const controlsRef = useRef<ChartControls | null>(null);
   const { isFullscreen, overlay, toggle } = useFullscreen(panelRef);
-  const [chartSheetOpen, setChartSheetOpen] = useState(false);
+  const [sheet, setSheet] = useState<"chart" | "indicators" | "tools" | null>(null);
+  // A sheet that closes because another one opened mustn't close the new one too.
+  const closeSheet = (name: "chart" | "indicators" | "tools") => () => setSheet((current) => (current === name ? null : current));
+  const [tool, setTool] = useState<DrawingTool | null>(null);
+  const layout = useChartLayout(asset.id, timeframeId);
   const timeframe = findTimeframe(timeframeId);
   const advanced = mode === "advanced";
+  // Drawing mode only exists in Advanced.
+  const activeTool = advanced ? tool : null;
+  const visibleIndicators = layout.indicators.filter((instance) => instance.visible).length;
+  // Indicator panes (RSI, MACD, volume) add height on stacked layouts so the price pane keeps its room.
+  const extraPanes = advanced
+    ? layout.indicators.filter((instance) => instance.visible && findIndicator(instance.indicatorId)?.pane === "separate").length
+    : 0;
+  const analysisButtons = (
+    <>
+      <Button variant="ghost" onClick={() => setSheet("indicators")} aria-haspopup="dialog" className="px-3">
+        <Sigma aria-hidden="true" className="size-4.5" />
+        <span className="sr-only 2xl:not-sr-only">Indicators</span>
+        {layout.indicators.length > 0 && (
+          <span className="tabular-nums" aria-label={`, ${visibleIndicators} shown`}>
+            {visibleIndicators}
+          </span>
+        )}
+      </Button>
+      <Button
+        variant="ghost"
+        onClick={() => setSheet("tools")}
+        aria-haspopup="dialog"
+        aria-label="Drawing tools"
+        className={cx("px-3", activeTool && "bg-brand-soft text-brand-soft-text")}
+      >
+        <PenLine aria-hidden="true" className="size-4.5" />
+        <span aria-hidden="true" className="hidden 2xl:inline">
+          Tools
+        </span>
+      </Button>
+    </>
+  );
   const ChartTypeIcon = chartTypeIcons[chartType];
   const chartTypeLabel = chartTypes.find((type) => type.id === chartType)?.label ?? "Chart";
 
@@ -74,8 +119,9 @@ export function ChartPanel({
         overlay
           ? "fixed inset-0 z-50 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
           : "rounded-lg border border-border",
-        isFullscreen ? "h-dvh" : "h-[clamp(17rem,48dvh,30rem)] lg:h-auto lg:min-h-0 lg:flex-1",
+        isFullscreen ? "h-dvh" : "h-[calc(clamp(17rem,48dvh,30rem)+var(--extra-panes)*6rem)] lg:h-auto lg:min-h-0 lg:flex-1",
       )}
+      style={{ "--extra-panes": extraPanes } as CSSProperties}
     >
       <div className="flex min-h-13 items-center gap-1 border-b border-border px-2 py-1">
         {advanced ? (
@@ -83,7 +129,7 @@ export function ChartPanel({
             <SegmentedControl
               label="Chart interval"
               hideLabel
-              className="min-w-0 flex-1 sm:flex-none"
+              className="min-w-0 flex-initial"
               options={enabledTimeframes().map((option) => ({
                 value: option.id,
                 label: option.label,
@@ -92,16 +138,14 @@ export function ChartPanel({
               value={(timeframe?.id ?? "") as TimeframeId}
               onValueChange={onTimeframeChange}
             />
-            <Button variant="ghost" onClick={() => setChartSheetOpen(true)} aria-haspopup="dialog" className="px-3">
+            <Button variant="ghost" onClick={() => setSheet("chart")} aria-haspopup="dialog" className="px-3">
               <ChartTypeIcon aria-hidden="true" className="size-4.5" />
               <span className="sr-only sm:not-sr-only">{chartTypeLabel}</span>
               <span className="sr-only">, change chart type</span>
               <ChevronDown aria-hidden="true" className="hidden size-4 sm:block" />
             </Button>
-            <div className="hidden items-center gap-1 xl:flex">
-              <ComingLater icon={Sigma} label="Indicators" />
-              <ComingLater icon={PenLine} label="Tools" />
-            </div>
+            {/* On phones these live in the chart sheet, keeping the toolbar to touch-sized controls. */}
+            <div className="hidden shrink-0 items-center sm:flex">{analysisButtons}</div>
           </>
         ) : (
           <p className="px-2 text-caption text-text-secondary">
@@ -111,12 +155,10 @@ export function ChartPanel({
         <div className="ml-auto flex shrink-0 items-center">
           <IconButton label="Reset chart view" icon={<RotateCcw />} onClick={() => controlsRef.current?.resetView()} />
           {advanced && (
-            <IconButton
-              label="Fit all prices"
-              icon={<ScanLine />}
-              onClick={() => controlsRef.current?.fitContent()}
-              className="hidden sm:inline-flex"
-            />
+            // Wrapped: IconButton's own display class would override `hidden` on the button itself.
+            <span className="hidden sm:contents">
+              <IconButton label="Fit all prices" icon={<ScanLine />} onClick={() => controlsRef.current?.fitContent()} />
+            </span>
           )}
           <IconButton
             label={isFullscreen ? "Exit full screen" : "Full screen chart"}
@@ -126,9 +168,21 @@ export function ChartPanel({
         </div>
       </div>
 
+      {advanced && <DrawingBar tool={activeTool} layout={layout} onExit={() => (activeTool ? setTool(null) : layout.selectDrawing(null))} />}
+
       <div className="relative min-h-0 flex-1 p-1">
         {timeframe ? (
-          <PriceChart asset={asset} timeframe={timeframe} chartType={chartType} controlsRef={controlsRef} />
+          <PriceChart
+            asset={asset}
+            timeframe={timeframe}
+            chartType={chartType}
+            controlsRef={controlsRef}
+            layout={layout}
+            overlaysVisible={advanced}
+            drawingTool={activeTool}
+            onDrawingToolDone={() => setTool(null)}
+            expirySeconds={expirySeconds}
+          />
         ) : (
           <ErrorState
             title="This chart interval isn't available"
@@ -143,8 +197,8 @@ export function ChartPanel({
       </div>
 
       <BottomSheet
-        open={chartSheetOpen}
-        onClose={() => setChartSheetOpen(false)}
+        open={sheet === "chart"}
+        onClose={closeSheet("chart")}
         title="Chart"
         description="How prices are drawn. This doesn't change the price."
       >
@@ -159,32 +213,24 @@ export function ChartPanel({
             value={chartType}
             onValueChange={(type) => {
               onChartTypeChange(type);
-              setChartSheetOpen(false);
+              setSheet(null);
             }}
           />
-          <div className="flex flex-col gap-2 xl:hidden">
+          <div className="flex flex-col gap-2 sm:hidden">
             <p className="text-body-small font-medium text-text-secondary">Analysis</p>
             <div className="flex flex-wrap gap-2">
-              <ComingLater icon={Sigma} label="Indicators" />
-              <ComingLater icon={PenLine} label="Tools" />
+              <Button variant="secondary" icon={<Sigma />} onClick={() => setSheet("indicators")}>
+                Indicators{layout.indicators.length > 0 ? ` (${visibleIndicators})` : ""}
+              </Button>
+              <Button variant="secondary" icon={<PenLine />} onClick={() => setSheet("tools")}>
+                Drawing tools
+              </Button>
             </div>
           </div>
         </div>
       </BottomSheet>
+      <IndicatorsSheet open={sheet === "indicators"} onClose={closeSheet("indicators")} layout={layout} />
+      <DrawingToolsSheet open={sheet === "tools"} onClose={closeSheet("tools")} layout={layout} onPick={setTool} />
     </section>
-  );
-}
-
-/** Entry point for a feature that isn't built yet: visible, clearly marked, and not operable. */
-function ComingLater({ icon: Icon, label }: { icon: LucideIcon; label: string }) {
-  return (
-    <span
-      aria-disabled="true"
-      className="inline-flex min-h-11 cursor-not-allowed items-center gap-2 rounded-md px-3 text-body-small font-medium text-text-muted"
-    >
-      <Icon aria-hidden="true" className="size-4.5" />
-      {label}
-      <Badge>Coming later</Badge>
-    </span>
   );
 }

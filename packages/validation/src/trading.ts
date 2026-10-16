@@ -37,3 +37,4 @@ export const payoutBpsSchema = z.int().min(0).max(10_000);
 
 export const chartTypeSchema = z.enum(["candles", "line", "bars"]);
 export const terminalModeSchema = z.enum(["simple", "advanced"]);
+

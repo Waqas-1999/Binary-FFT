@@ -79,6 +79,16 @@ describe("NumberInput", () => {
     await userEvent.click(screen.getByRole("button", { name: "Decrease Amount" }));
     expect(input.value).toBe("9");
   });
+
+  it("keeps the typed decimals when stepping by whole numbers", async () => {
+    render(<NumberInput label="Amount" defaultValue="25.50" min={1} max={100} step={1} stepper />);
+    const input = screen.getByLabelText("Amount") as HTMLInputElement;
+    await userEvent.click(screen.getByRole("button", { name: "Increase Amount" }));
+    expect(input.value).toBe("26.50");
+    await userEvent.click(screen.getByRole("button", { name: "Decrease Amount" }));
+    await userEvent.click(screen.getByRole("button", { name: "Decrease Amount" }));
+    expect(input.value).toBe("24.50");
+  });
 });
 
 describe("SearchInput", () => {
