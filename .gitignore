@@ -18,3 +18,7 @@ services/*/src/generated/
 # Local tooling
 .claude/settings.local.json
 .claude/.headroom_wrap_marker.json
+
+# Playwright output
+apps/web/e2e/.results/
+playwright-report/

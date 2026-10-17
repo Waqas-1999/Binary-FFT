@@ -50,3 +50,4 @@ catalog:
   '@types/nodemailer': ^8.0.2
   qrcode-generator: ^2.0.4
   lightweight-charts: ^5.2.1
+  '@playwright/test': ~1.64.1

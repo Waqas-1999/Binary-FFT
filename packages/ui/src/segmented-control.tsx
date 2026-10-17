@@ -52,7 +52,9 @@ export function SegmentedControl<T extends string>({
           <label
             key={option.value}
             className={cx(
-              "transition-control flex min-h-11 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-sm px-3 text-body-small font-medium whitespace-nowrap text-text-secondary tabular-nums",
+              // Relative keeps the visually hidden radio inside its option, so a scrolling strip clips it
+              // instead of it widening the page.
+              "transition-control relative flex min-h-11 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-sm px-3 text-body-small font-medium whitespace-nowrap text-text-secondary tabular-nums",
               "hover:text-text-primary has-checked:bg-surface-elevated has-checked:font-semibold has-checked:text-text-primary has-checked:shadow-raised",
               "has-focus-visible:outline-2 has-focus-visible:outline-brand has-disabled:cursor-not-allowed has-disabled:opacity-50",
             )}
