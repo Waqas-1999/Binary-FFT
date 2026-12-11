@@ -87,6 +87,10 @@ model User {
   telegramConnection     TelegramConnection?
   telegramLinkTokens     TelegramLinkToken[]
   notificationPreference UserNotificationPreference?
+  marketOperatorGrants   MarketDataOperatorGrant[]   @relation("MarketOperatorGrantee")
+  marketGrantsIssued     MarketDataOperatorGrant[]   @relation("MarketOperatorGrantor")
+  marketDecisions        MarketOperatorDecision[]
+  marketCorrections      MarketCandleCorrection[]
 
   @@map("users")
 }
@@ -357,4 +361,246 @@ model UserNotificationPreference {
   user User @relation(fields: [userId], references: [id], onDelete: Restrict)
 
   @@map("notification_preferences")
+}
+
+// Market data (Phase 4, Checkpoint 3). Development ingestion only (Binance, internal). PostgreSQL is the
+// durable record: recovery checkpoints, gaps, violations, operator decisions and final candle revisions.
+// Times are UTC with millisecond precision; trade ids are BIGINT (lossless, never through JavaScript
+// Number); prices and quantities are canonical decimal strings, exactly as normalized.
+
+enum MarketTradeSource {
+  STREAM
+  REST
+}
+
+enum MarketCandleQuality {
+  COMPLETE
+  PARTIAL
+  GAP
+}
+
+enum MarketViolationStatus {
+  OPEN
+  ACKNOWLEDGED
+  RESOLVED
+}
+
+enum MarketRecoveryStatus {
+  DUE
+  WAITING
+  SUCCEEDED
+  EXHAUSTED
+}
+
+enum MarketProposalStatus {
+  OPEN
+  APPLIED
+  DISMISSED
+}
+
+/// Per-instrument ingestion checkpoint. `snapshot` holds the full aggregator state and open recovery
+/// tasks; it is written in the same transaction as the trades and candles it accounts for. `version` is
+/// the optimistic lock: a commit computed from an older version is refused.
+model MarketIngestionState {
+  providerId          String    @map("provider_id") @db.VarChar(32)
+  providerSymbol      String    @map("provider_symbol") @db.VarChar(32)
+  assetId             String    @map("asset_id") @db.VarChar(32)
+  version             Int
+  snapshot            Json
+  /// Denormalized from the snapshot, for inspection.
+  contiguousThroughId BigInt?   @map("contiguous_through_id")
+  finalizedThrough    DateTime? @map("finalized_through") @db.Timestamptz(3)
+  updatedAt           DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@id([providerId, providerSymbol])
+  @@map("market_ingestion_states")
+}
+
+/// Every accepted or late trade, as first observed. Later observations of the same id are compared
+/// against this row; a difference is a critical violation, never an update.
+model MarketTrade {
+  providerId     String            @map("provider_id") @db.VarChar(32)
+  providerSymbol String            @map("provider_symbol") @db.VarChar(32)
+  tradeId        BigInt            @map("trade_id")
+  assetId        String            @map("asset_id") @db.VarChar(32)
+  price          String            @db.VarChar(64)
+  /// Null when the provider sent no usable quantity: unknown, never zero.
+  quantity       String?           @db.VarChar(64)
+  exchangeTime   DateTime          @map("exchange_time") @db.Timestamptz(3)
+  eventTime      DateTime?         @map("event_time") @db.Timestamptz(3)
+  /// Our clock. Diagnostic only, never a settlement timestamp.
+  receivedAt     DateTime          @map("received_at") @db.Timestamptz(3)
+  processedAt    DateTime          @map("processed_at") @db.Timestamptz(3)
+  clockOffsetMs  Int?              @map("clock_offset_ms")
+  source         MarketTradeSource
+  recordedAt     DateTime          @default(now()) @map("recorded_at") @db.Timestamptz(3)
+
+  @@id([providerId, providerSymbol, tradeId])
+  @@index([assetId, exchangeTime])
+  @@map("market_trades")
+}
+
+/// Final candle revisions. Revision 1 comes from finalization (with its evidence); later revisions only
+/// from audited corrections. Rows are never updated. Provisional (forming) candles live in the snapshot.
+model MarketCandleRevision {
+  id           String              @id @default(uuid(7)) @db.Uuid
+  providerId   String              @map("provider_id") @db.VarChar(32)
+  assetId      String              @map("asset_id") @db.VarChar(32)
+  intervalId   String              @map("interval_id") @db.VarChar(4)
+  openTime     DateTime            @map("open_time") @db.Timestamptz(3)
+  closeTime    DateTime            @map("close_time") @db.Timestamptz(3)
+  revision     Int
+  open         String              @db.VarChar(64)
+  high         String              @db.VarChar(64)
+  low          String              @db.VarChar(64)
+  close        String              @db.VarChar(64)
+  volume       String?             @db.VarChar(64)
+  tradeCount   Int                 @map("trade_count")
+  firstTradeId BigInt              @map("first_trade_id")
+  lastTradeId  BigInt              @map("last_trade_id")
+  methodology  String              @db.VarChar(32)
+  quality      MarketCandleQuality
+  /// Finalization evidence (revision 1) or the correction reference (later revisions).
+  evidence     Json
+  createdAt    DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([providerId, assetId, intervalId, openTime, revision])
+  @@map("market_candle_revisions")
+}
+
+/// An audited correction. Both revisions exist in `market_candle_revisions`; this row says who, why and from what.
+model MarketCandleCorrection {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  providerId     String   @map("provider_id") @db.VarChar(32)
+  assetId        String   @map("asset_id") @db.VarChar(32)
+  intervalId     String   @map("interval_id") @db.VarChar(4)
+  openTime       DateTime @map("open_time") @db.Timestamptz(3)
+  fromRevision   Int      @map("from_revision")
+  toRevision     Int      @map("to_revision")
+  reason         String   @db.VarChar(32)
+  operatorUserId String   @map("operator_user_id") @db.Uuid
+  operatorReason String   @map("operator_reason") @db.VarChar(500)
+  /// Trade ids (strings) the new revision was built from.
+  tradeIds       Json     @map("trade_ids")
+  proposalId     String?  @map("proposal_id") @db.VarChar(200)
+  correctedAt    DateTime @map("corrected_at") @db.Timestamptz(3)
+
+  operator User @relation(fields: [operatorUserId], references: [id], onDelete: Restrict)
+
+  @@unique([providerId, assetId, intervalId, openTime, toRevision])
+  @@map("market_candle_corrections")
+}
+
+/// Detected, never applied automatically: a late trade for a final candle.
+model MarketCorrectionProposal {
+  providerId     String               @map("provider_id") @db.VarChar(32)
+  providerSymbol String               @map("provider_symbol") @db.VarChar(32)
+  id             String               @db.VarChar(200)
+  assetId        String               @map("asset_id") @db.VarChar(32)
+  openTime       DateTime             @map("open_time") @db.Timestamptz(3)
+  tradeId        BigInt               @map("trade_id")
+  source         MarketTradeSource
+  status         MarketProposalStatus @default(OPEN)
+  detectedAt     DateTime             @map("detected_at") @db.Timestamptz(3)
+  resolvedAt     DateTime?            @map("resolved_at") @db.Timestamptz(3)
+  correctionId   String?              @map("correction_id") @db.Uuid
+
+  @@id([providerId, providerSymbol, id])
+  @@map("market_correction_proposals")
+}
+
+/// Provider integrity violations with their lifecycle. `record` is the full ViolationRecord.
+model MarketIntegrityViolation {
+  providerId     String                @map("provider_id") @db.VarChar(32)
+  providerSymbol String                @map("provider_symbol") @db.VarChar(32)
+  id             String                @db.VarChar(200)
+  kind           String                @db.VarChar(32)
+  critical       Boolean
+  status         MarketViolationStatus
+  /// Blocked exchange-time range, epoch ms (may be open-ended, hence not a timestamp).
+  scopeFromMs    BigInt                @map("scope_from_ms")
+  scopeToMs      BigInt                @map("scope_to_ms")
+  record         Json
+  detectedAt     DateTime              @map("detected_at") @db.Timestamptz(3)
+  resolvedAt     DateTime?             @map("resolved_at") @db.Timestamptz(3)
+  updatedAt      DateTime              @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@id([providerId, providerSymbol, id])
+  @@index([status])
+  @@map("market_integrity_violations")
+}
+
+/// Every operator decision (acknowledgement, conflict resolution, gap abandonment, recovery restart,
+/// correction), with identity, reason, target, evidence and time. Append-only.
+model MarketOperatorDecision {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  providerId     String   @map("provider_id") @db.VarChar(32)
+  providerSymbol String   @map("provider_symbol") @db.VarChar(32)
+  action         String   @db.VarChar(32)
+  targetId       String   @map("target_id") @db.VarChar(200)
+  operatorUserId String   @map("operator_user_id") @db.Uuid
+  reason         String   @db.VarChar(500)
+  /// The target as it stood when decided (violation record, task), including affected trade ids.
+  evidence       Json
+  decidedAt      DateTime @map("decided_at") @db.Timestamptz(3)
+
+  operator User @relation(fields: [operatorUserId], references: [id], onDelete: Restrict)
+
+  @@index([providerId, providerSymbol, targetId])
+  @@map("market_operator_decisions")
+}
+
+model MarketRecoveryTask {
+  providerId     String               @map("provider_id") @db.VarChar(32)
+  providerSymbol String               @map("provider_symbol") @db.VarChar(32)
+  id             String               @db.VarChar(200)
+  kind           String               @db.VarChar(8)
+  fromId         BigInt?              @map("from_id")
+  toId           BigInt?              @map("to_id")
+  closeTime      DateTime?            @map("close_time") @db.Timestamptz(3)
+  status         MarketRecoveryStatus
+  round          Int
+  attempts       Int
+  nextAttemptAt  DateTime             @map("next_attempt_at") @db.Timestamptz(3)
+  lastError      String?              @map("last_error") @db.VarChar(500)
+  startedAt      DateTime             @map("started_at") @db.Timestamptz(3)
+  finishedAt     DateTime?            @map("finished_at") @db.Timestamptz(3)
+  updatedAt      DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@id([providerId, providerSymbol, id])
+  @@index([status])
+  @@map("market_recovery_tasks")
+}
+
+model MarketRecoveryAttempt {
+  providerId     String   @map("provider_id") @db.VarChar(32)
+  providerSymbol String   @map("provider_symbol") @db.VarChar(32)
+  taskId         String   @map("task_id") @db.VarChar(200)
+  round          Int
+  attempt        Int
+  at             DateTime @db.Timestamptz(3)
+  outcome        String   @db.VarChar(16)
+  error          String?  @db.VarChar(500)
+  pages          Int
+  httpStatus     Int?     @map("http_status")
+
+  @@id([providerId, providerSymbol, taskId, round, attempt])
+  @@map("market_recovery_attempts")
+}
+
+/// Who may act as a market-data operator. No endpoint grants this yet: rows are created by an
+/// administrator directly. A grant with `revokedAt` set is inactive.
+model MarketDataOperatorGrant {
+  id              String    @id @default(uuid(7)) @db.Uuid
+  userId          String    @map("user_id") @db.Uuid
+  grantedByUserId String?   @map("granted_by_user_id") @db.Uuid
+  note            String    @db.VarChar(200)
+  grantedAt       DateTime  @default(now()) @map("granted_at") @db.Timestamptz(3)
+  revokedAt       DateTime? @map("revoked_at") @db.Timestamptz(3)
+
+  user      User  @relation("MarketOperatorGrantee", fields: [userId], references: [id], onDelete: Restrict)
+  grantedBy User? @relation("MarketOperatorGrantor", fields: [grantedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([userId])
+  @@map("market_data_operator_grants")
 }

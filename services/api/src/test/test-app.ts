@@ -221,7 +221,7 @@ export async function createTestApp(): Promise<TestApp> {
       const [{ name }] = await prisma.$queryRaw<[{ name: string }]>`SELECT current_database() AS name`;
       if (!name.endsWith("_test")) throw new Error(`Refusing to reset non-test database "${name}"`);
       await prisma.$executeRawUnsafe(
-        'TRUNCATE "auth_events", "sessions", "email_verification_tokens", "password_reset_tokens", "o_auth_identities", "recovery_codes", "auth_challenges", "user_two_factor", "user_phones", "phone_verification_challenges", "telegram_connections", "telegram_link_tokens", "notification_preferences", "email_accounts", "users"',
+        'TRUNCATE "market_ingestion_states", "market_trades", "market_candle_revisions", "market_candle_corrections", "market_correction_proposals", "market_integrity_violations", "market_operator_decisions", "market_recovery_tasks", "market_recovery_attempts", "market_data_operator_grants", "auth_events", "sessions", "email_verification_tokens", "password_reset_tokens", "o_auth_identities", "recovery_codes", "auth_challenges", "user_two_factor", "user_phones", "phone_verification_challenges", "telegram_connections", "telegram_link_tokens", "notification_preferences", "email_accounts", "users"',
       );
       if (redis.client.options.db !== 15) throw new Error("Refusing to flush a non-test Redis database");
       await redis.client.flushdb();

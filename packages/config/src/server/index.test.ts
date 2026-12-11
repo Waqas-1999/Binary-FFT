@@ -27,6 +27,15 @@ describe("loadServerConfig", () => {
     expect(config.redis.url).toBe(validEnv.REDIS_URL);
   });
 
+  it("keeps development market-data ingestion off by default and refuses it in production", () => {
+    expect(loadServerConfig(validEnv).marketData).toEqual({ devIngestion: false });
+    expect(loadServerConfig({ ...validEnv, MARKET_DATA_DEV_INGESTION: "true" }).marketData).toEqual({ devIngestion: true });
+    expect(() => loadServerConfig({ ...validEnv, MARKET_DATA_DEV_INGESTION: "yes" })).toThrow(/MARKET_DATA_DEV_INGESTION/);
+    const production = { ...validEnv, NODE_ENV: "production", SMTP_HOST: "smtp.example.com", SMTP_FROM: "noreply@example.com", TWO_FACTOR_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64") };
+    expect(loadServerConfig(production).marketData.devIngestion).toBe(false);
+    expect(() => loadServerConfig({ ...production, MARKET_DATA_DEV_INGESTION: "true" })).toThrow(/refused in production/);
+  });
+
   it("reports every invalid variable", () => {
     const load = () => loadServerConfig({ REDIS_URL: "http://wrong", API_PORT: "abc" });
 

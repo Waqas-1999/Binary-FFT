@@ -120,14 +120,10 @@ test.describe("expiry preview", () => {
     expect(away.timeouts).toBeLessThan(idle.timeouts);
   });
 
-  test("identified as a preview", async ({ page }) => {
+  test("identified as a preview based on the device clock", async ({ page }) => {
     await openTerminal(page);
     await expect(preview(page)).toContainText("Expiry preview");
-    const text = (await preview(page).textContent()) ?? "";
-    test.info().annotations.push({ type: "preview text", description: text });
-    // Acceptance asks for the device-clock basis to be stated; recorded, not asserted, so the report shows it.
-    const panel = (await page.getByRole("region", { name: /^Trade / }).textContent()) ?? "";
-    test.info().annotations.push({ type: "device clock disclosed in trade panel", description: String(/device|clock/i.test(panel)) });
+    await expect(page.getByTestId("expiry-disclosure")).toHaveText("Preview only · Based on your device clock");
   });
 });
 

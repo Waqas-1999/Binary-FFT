@@ -398,6 +398,9 @@ importers:
       '@repo/config':
         specifier: workspace:*
         version: link:../../packages/config
+      '@repo/trading':
+        specifier: workspace:*
+        version: link:../../packages/trading
       '@repo/types':
         specifier: workspace:*
         version: link:../../packages/types

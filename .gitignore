@@ -22,3 +22,6 @@ services/*/src/generated/
 # Playwright output
 apps/web/e2e/.results/
 playwright-report/
+
+# Market-data recordings (development/test data, never committed)
+tools/market-data-recording/recordings/

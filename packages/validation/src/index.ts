@@ -16,3 +16,5 @@ export * from "./auth.ts";
 export * from "./profile.ts";
 
 export * from "./trading.ts";
+
+export * from "./market-data.ts";

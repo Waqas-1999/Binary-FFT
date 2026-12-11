@@ -142,6 +142,13 @@ describe("clock and expiry countdown", () => {
     expect(screen.getByTestId("expiry-countdown").textContent).toBe("--:--");
   });
 
+  it("discloses that the preview uses the device clock, with or without a duration", () => {
+    const { rerender } = render(<ExpiryCountdown seconds={60} />);
+    expect(screen.getByTestId("expiry-disclosure").textContent).toBe("Preview only · Based on your device clock");
+    rerender(<ExpiryCountdown seconds={null} />);
+    expect(screen.getByTestId("expiry-disclosure").textContent).toBe("Preview only · Based on your device clock");
+  });
+
   it("uses the injectable clock source", () => {
     expect(typeof clockSource.now()).toBe("number");
   });

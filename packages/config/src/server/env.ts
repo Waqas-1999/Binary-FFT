@@ -60,9 +60,18 @@ const envSchema = z.object({
   TELEGRAM_BOT_TOKEN: optionalTrimmedString,
   TELEGRAM_BOT_USERNAME: optionalTrimmedString,
   TELEGRAM_WEBHOOK_SECRET: optionalTrimmedString,
+  /** Binance development ingestion (internal only). Never allowed in production. */
+  MARKET_DATA_DEV_INGESTION: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),
   DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
   REDIS_URL: z.url({ protocol: /^rediss?$/ }),
 }).superRefine((env, context) => {
+  if (env.NODE_ENV === "production" && env.MARKET_DATA_DEV_INGESTION) {
+    context.addIssue({
+      code: "custom",
+      path: ["MARKET_DATA_DEV_INGESTION"],
+      message: "MARKET_DATA_DEV_INGESTION is for internal development only and is refused in production",
+    });
+  }
   if (env.NODE_ENV === "production" && !env.SMTP_HOST) {
     context.addIssue({
       code: "custom",
